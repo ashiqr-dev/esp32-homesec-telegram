@@ -15,3 +15,9 @@
     } while (0)
 
 #define ARRAY_SIZE(arr) (sizeof(arr) / sizeof(arr[0]))
+
+#define RET_ON_ERR(x)                                                                              \
+    err = x;                                                                                       \
+    if (err != ESP_OK) {                                                                           \
+        return err;                                                                                \
+    }

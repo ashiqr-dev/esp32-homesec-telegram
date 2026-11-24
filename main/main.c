@@ -40,8 +40,8 @@ void app_main(void)
     ERROR_CHECK_DELAY(io_init());
     ERROR_CHECK_DELAY(io_alarm_set(HIGH));
 
-    wifi_init_nvs();
-    wifi_init_sta();
+    ERROR_CHECK_DELAY(wifi_init_nvs());
+    ERROR_CHECK_DELAY(wifi_init_sta());
 
     BaseType_t result =
         xTaskCreatePinnedToCore(vTelegramTask, "telegram_task", 8 * 1024, NULL, 1, NULL, 0);

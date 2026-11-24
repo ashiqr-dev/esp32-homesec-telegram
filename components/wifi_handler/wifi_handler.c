@@ -45,17 +45,18 @@ static void event_handler(void *arg, esp_event_base_t event_base, int32_t event_
     }
 }
 
-void wifi_init_sta(void)
+esp_err_t wifi_init_sta(void)
 {
     wifi_event_group = xEventGroupCreate();
+    esp_err_t err;
 
-    ERROR_CHECK_DELAY(esp_netif_init());
+    RET_ON_ERR(esp_netif_init());
 
-    ERROR_CHECK_DELAY(esp_event_loop_create_default());
+    RET_ON_ERR(esp_event_loop_create_default());
     esp_netif_t *sta_netif = esp_netif_create_default_wifi_sta();
 
     const char *hostname = "esp32-homesec-telegram";
-    esp_err_t err = esp_netif_set_hostname(sta_netif, hostname);
+    err = esp_netif_set_hostname(sta_netif, hostname);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to set hostname '%s': %s", hostname, esp_err_to_name(err));
     } else {
@@ -63,22 +64,22 @@ void wifi_init_sta(void)
     }
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    ERROR_CHECK_DELAY(esp_wifi_init(&cfg));
-    ERROR_CHECK_DELAY(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+    RET_ON_ERR(esp_wifi_init(&cfg));
+    RET_ON_ERR(esp_wifi_set_storage(WIFI_STORAGE_RAM));
 
     esp_event_handler_instance_t instance_any_id;
     esp_event_handler_instance_t instance_got_ip;
-    ERROR_CHECK_DELAY(esp_event_handler_instance_register(WIFI_EVENT,
-                                                          ESP_EVENT_ANY_ID,
-                                                          &event_handler,
-                                                          NULL,
-                                                          &instance_any_id));
+    RET_ON_ERR(esp_event_handler_instance_register(WIFI_EVENT,
+                                                   ESP_EVENT_ANY_ID,
+                                                   &event_handler,
+                                                   NULL,
+                                                   &instance_any_id));
 
-    ERROR_CHECK_DELAY(esp_event_handler_instance_register(IP_EVENT,
-                                                          IP_EVENT_STA_GOT_IP,
-                                                          &event_handler,
-                                                          NULL,
-                                                          &instance_got_ip));
+    RET_ON_ERR(esp_event_handler_instance_register(IP_EVENT,
+                                                   IP_EVENT_STA_GOT_IP,
+                                                   &event_handler,
+                                                   NULL,
+                                                   &instance_got_ip));
 
     wifi_config_t wifi_config = {
         .sta =
@@ -95,9 +96,9 @@ void wifi_init_sta(void)
 #endif
             },
     };
-    ERROR_CHECK_DELAY(esp_wifi_set_mode(WIFI_MODE_STA));
-    ERROR_CHECK_DELAY(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
-    ERROR_CHECK_DELAY(esp_wifi_start());
+    RET_ON_ERR(esp_wifi_set_mode(WIFI_MODE_STA));
+    RET_ON_ERR(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
+    RET_ON_ERR(esp_wifi_start());
 
     ESP_LOGD(TAG, "wifi_init_sta finished");
 
@@ -116,14 +117,15 @@ void wifi_init_sta(void)
     } else {
         ESP_LOGE(TAG, "UNEXPECTED EVENT");
     }
+    return ESP_OK;
 }
 
-void wifi_init_nvs(void)
+esp_err_t wifi_init_nvs(void)
 {
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase());
+        ERROR_CHECK_DELAY(nvs_flash_erase());
         ret = nvs_flash_init();
     }
-    ERROR_CHECK_DELAY(ret);
+    return ret;
 }
