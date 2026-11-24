@@ -43,6 +43,8 @@ void app_main(void)
     ERROR_CHECK_DELAY(wifi_init_nvs());
     ERROR_CHECK_DELAY(wifi_init_sta());
 
+    ERROR_CHECK_DELAY(telegram_init());
+
     BaseType_t result =
         xTaskCreatePinnedToCore(vTelegramTask, "telegram_task", 8 * 1024, NULL, 1, NULL, 0);
     if (result != pdPASS) {
@@ -53,5 +55,8 @@ void app_main(void)
 void vTelegramTask(void *pvParameters)
 {
     ERROR_CHECK_DELAY(telegram_getme());
-    vTaskDelete(NULL);
+    for (;;) {
+        telegram_getupdates();
+        ESP_LOGE(TAG, "Free heap size: %" PRId32, esp_get_free_heap_size());
+    }
 }

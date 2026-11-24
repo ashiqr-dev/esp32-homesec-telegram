@@ -22,8 +22,17 @@ extern const char telegram_root_cert_pem[] asm("_binary_telegram_root_cert_pem_s
 
 typedef struct {
     char username[MAX_USERNAME + 1];
+    uint32_t update_id;
 } bot_t;
 bot_t bot;
+
+bot_t bot = {
+    .username = "",
+    .update_id = 0,
+};
+
+static esp_http_client_handle_t client = NULL;
+static char local_response_buffer[MAX_HTTP_OUTPUT_BUFFER + 1U] = {0};
 
 static esp_err_t json_parse_getme(char *local_response_buffer, size_t len);
 
@@ -99,23 +108,46 @@ static esp_err_t http_event_handler(esp_http_client_event_t *evt)
     return ESP_OK;
 }
 
-esp_err_t telegram_getme(void)
+esp_err_t telegram_init(void)
 {
-    char local_response_buffer[MAX_HTTP_OUTPUT_BUFFER + 1U] = {0};
-
     esp_http_client_config_t config = {
-        .url = "https://api.telegram.org/bot" APP_BOT_TOKEN "/getMe",
+        .url = "http://localhost", // Placeholder until a URL is set.
         .method = HTTP_METHOD_GET,
         .event_handler = http_event_handler,
         .user_data = local_response_buffer,
         .crt_bundle_attach = esp_crt_bundle_attach,
         .cert_pem = telegram_root_cert_pem,
-        .timeout_ms = 5000,
-    };
-    ESP_LOGD(TAG, "Sent GET to /getMe");
+        .timeout_ms = 45000,
 
-    esp_http_client_handle_t client = esp_http_client_init(&config);
+        .keep_alive_enable = true,
+        .keep_alive_idle = 10,
+        .keep_alive_interval = 5,
+        .keep_alive_count = 3,
+    };
+
+    client = esp_http_client_init(&config);
+    if (client == NULL) {
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+// ------------------------------ /getMe ---------------------------------
+esp_err_t telegram_getme(void)
+{
+    // esp_http_client_config_t config = {
+    //     .url = "https://api.telegram.org/bot" APP_BOT_TOKEN "/getMe",
+    //     .method = HTTP_METHOD_GET,
+    //     .event_handler = http_event_handler,
+    //     .user_data = local_response_buffer,
+    //     .crt_bundle_attach = esp_crt_bundle_attach,
+    //     .cert_pem = telegram_root_cert_pem,
+    //     .timeout_ms = 5000,
+    // };
+    esp_http_client_set_url(client, "https://api.telegram.org/bot" APP_BOT_TOKEN "/getMe");
+
     esp_err_t err = esp_http_client_perform(client);
+    ESP_LOGD(TAG, "Sent GET to /getMe");
     if (err != ESP_OK) {
         return err;
     }
@@ -139,12 +171,12 @@ esp_err_t telegram_getme(void)
     return ESP_OK;
 }
 
-static esp_err_t json_parse_getme(char *local_response_buffer, size_t len)
+static esp_err_t json_parse_getme(char *resp_buf, size_t len)
 {
-    ESP_LOGD(TAG, "Received JSON string: %s", local_response_buffer);
+    ESP_LOGD(TAG, "Received JSON string: %s", resp_buf);
 
     jparse_ctx_t jctx;
-    int result = json_parse_start(&jctx, local_response_buffer, (int)strlen(local_response_buffer));
+    int result = json_parse_start(&jctx, resp_buf, (int)strlen(resp_buf));
     if (result != OS_SUCCESS) {
         ESP_LOGE(TAG, "JSON parser failed to start!");
         return ESP_FAIL;
@@ -163,5 +195,38 @@ static esp_err_t json_parse_getme(char *local_response_buffer, size_t len)
         return ESP_FAIL;
     }
     json_parse_end(&jctx);
+    return ESP_OK;
+}
+
+// ------------------------------ /getUpdates ---------------------------------
+esp_err_t telegram_getupdates(void)
+{
+    char url[256];
+    int ret = snprintf(url,
+                       sizeof(url),
+                       "https://api.telegram.org/bot" APP_BOT_TOKEN "/getUpdates?offset=%" PRId32,
+                       bot.update_id);
+    if (ret < 0 || ret >= sizeof(url)) {
+        ESP_LOGE(TAG, "URL construction failed or truncated.");
+        return ESP_FAIL;
+    }
+    esp_http_client_set_url(client, url);
+
+    esp_err_t err = esp_http_client_perform(client); // blocking call
+    ESP_LOGD(TAG, "Sent GET to /getUpdates");
+    if (err != ESP_OK) {
+        return err;
+    }
+    int status_code = esp_http_client_get_status_code(client);
+    if (status_code >= 400) {
+        ESP_LOGE(TAG, "HTTPS request failed with error %d.", status_code);
+        return ESP_FAIL;
+    }
+
+    ESP_LOGD(TAG,
+             "HTTPS status = %d, content_length = %" PRId64,
+             status_code,
+             esp_http_client_get_content_length(client));
+    ESP_LOGD(TAG, "%s", local_response_buffer);
     return ESP_OK;
 }
