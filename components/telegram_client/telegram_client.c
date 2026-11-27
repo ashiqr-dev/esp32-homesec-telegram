@@ -16,25 +16,28 @@
 #define MAX_HTTP_OUTPUT_BUFFER 2048
 #define MAX_USERNAME           32
 
+#define TIMEOUT_SECS 45
+
 static const char *TAG = "telegram_client";
 
 extern const char telegram_root_cert_pem[] asm("_binary_telegram_root_cert_pem_start");
 
 typedef struct {
-    char username[MAX_USERNAME + 1];
     uint32_t update_id;
+    char username[MAX_USERNAME + 1];
 } bot_t;
 bot_t bot;
 
 bot_t bot = {
-    .username = "",
     .update_id = 0,
+    .username = "",
 };
 
 static esp_http_client_handle_t client = NULL;
 static char local_response_buffer[MAX_HTTP_OUTPUT_BUFFER + 1U] = {0};
 
-static esp_err_t json_parse_getme(char *local_response_buffer, size_t len);
+static esp_err_t json_parse_getme(char *resp_buf);
+static esp_err_t json_parse_getupdates(char *resp_buf);
 
 static esp_err_t http_event_handler(esp_http_client_event_t *evt)
 {
@@ -117,7 +120,7 @@ esp_err_t telegram_init(void)
         .user_data = local_response_buffer,
         .crt_bundle_attach = esp_crt_bundle_attach,
         .cert_pem = telegram_root_cert_pem,
-        .timeout_ms = 45000,
+        .timeout_ms = TIMEOUT_SECS * 1000,
 
         .keep_alive_enable = true,
         .keep_alive_idle = 10,
@@ -146,8 +149,8 @@ esp_err_t telegram_getme(void)
     // };
     esp_http_client_set_url(client, "https://api.telegram.org/bot" APP_BOT_TOKEN "/getMe");
 
-    esp_err_t err = esp_http_client_perform(client);
     ESP_LOGD(TAG, "Sent GET to /getMe");
+    esp_err_t err = esp_http_client_perform(client);
     if (err != ESP_OK) {
         return err;
     }
@@ -163,7 +166,7 @@ esp_err_t telegram_getme(void)
              "HTTPS status = %d, content_length = %" PRId64,
              status_code,
              esp_http_client_get_content_length(client));
-    err = json_parse_getme(local_response_buffer, sizeof(local_response_buffer));
+    err = json_parse_getme(local_response_buffer);
     if (err != ESP_OK) {
         return ESP_FAIL;
     }
@@ -171,7 +174,7 @@ esp_err_t telegram_getme(void)
     return ESP_OK;
 }
 
-static esp_err_t json_parse_getme(char *resp_buf, size_t len)
+static esp_err_t json_parse_getme(char *resp_buf)
 {
     ESP_LOGD(TAG, "Received JSON string: %s", resp_buf);
 
@@ -185,6 +188,7 @@ static esp_err_t json_parse_getme(char *resp_buf, size_t len)
     result = json_obj_get_object(&jctx, "result");
     if (result != OS_SUCCESS) {
         ESP_LOGE(TAG, "Entering result object failed!");
+        json_parse_end(&jctx);
         return ESP_FAIL;
     }
 
@@ -192,6 +196,7 @@ static esp_err_t json_parse_getme(char *resp_buf, size_t len)
 
     if (result != OS_SUCCESS) {
         ESP_LOGE(TAG, "Failed to extract username");
+        json_parse_end(&jctx);
         return ESP_FAIL;
     }
     json_parse_end(&jctx);
@@ -204,7 +209,9 @@ esp_err_t telegram_getupdates(void)
     char url[256];
     int ret = snprintf(url,
                        sizeof(url),
-                       "https://api.telegram.org/bot" APP_BOT_TOKEN "/getUpdates?offset=%" PRId32,
+                       "https://api.telegram.org/bot" APP_BOT_TOKEN
+                       "/getUpdates?limit=1&timeout=%d&offset=%" PRId32,
+                       TIMEOUT_SECS,
                        bot.update_id);
     if (ret < 0 || ret >= sizeof(url)) {
         ESP_LOGE(TAG, "URL construction failed or truncated.");
@@ -212,8 +219,11 @@ esp_err_t telegram_getupdates(void)
     }
     esp_http_client_set_url(client, url);
 
+    ESP_LOGD(TAG,
+             "Sent GET to /getUpdates?limit=1&timeout=%d&offset=%" PRId32,
+             TIMEOUT_SECS,
+             bot.update_id);
     esp_err_t err = esp_http_client_perform(client); // blocking call
-    ESP_LOGD(TAG, "Sent GET to /getUpdates");
     if (err != ESP_OK) {
         return err;
     }
@@ -227,6 +237,57 @@ esp_err_t telegram_getupdates(void)
              "HTTPS status = %d, content_length = %" PRId64,
              status_code,
              esp_http_client_get_content_length(client));
-    ESP_LOGD(TAG, "%s", local_response_buffer);
+    err = json_parse_getupdates(local_response_buffer);
+    if (err != ESP_OK) {
+        return ESP_FAIL;
+    }
+    bot.update_id += 1;
+    return ESP_OK;
+}
+
+static esp_err_t json_parse_getupdates(char *resp_buf)
+{
+    ESP_LOGD(TAG, "Received JSON string: %s", resp_buf);
+
+    jparse_ctx_t jctx;
+    int result = json_parse_start(&jctx, resp_buf, (int)strlen(resp_buf));
+    if (result != OS_SUCCESS) {
+        ESP_LOGE(TAG, "JSON parser failed to start! Malformed JSON?");
+        return ESP_FAIL;
+    }
+
+    int num_elem = 0;
+    result = json_obj_get_array(&jctx, "result", &num_elem);
+
+    if (result != OS_SUCCESS) {
+        ESP_LOGE(TAG, "Entering result object failed!");
+        json_parse_end(&jctx);
+        return ESP_FAIL;
+    } else {
+        if (num_elem == 0) {
+            ESP_LOGD(TAG, "Nothing in result object.");
+            json_parse_end(&jctx);
+            return ESP_OK;
+        }
+    }
+
+    result = json_arr_get_object(&jctx, 0);
+    if (result != OS_SUCCESS) {
+        ESP_LOGE(TAG, "Entering object failed!");
+        json_parse_end(&jctx);
+        return ESP_FAIL;
+    }
+
+    int64_t val = 0LL;
+    result = json_obj_get_int64(&jctx, "update_id", &val);
+    ESP_LOGD(TAG, "Read update id: %" PRId64, val);
+    if (result != OS_SUCCESS) {
+        ESP_LOGE(TAG, "Failed to extract update_id");
+        json_parse_end(&jctx);
+        return ESP_FAIL;
+    }
+    bot.update_id = (uint32_t)val;
+
+    json_parse_end(&jctx);
     return ESP_OK;
 }
